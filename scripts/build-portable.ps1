@@ -32,7 +32,7 @@ $version = $versionLine.Matches[0].Groups[1].Value
 
 Push-Location $Root
 try {
-    cargo build --release --target $triple -p decdsss-gui -p decdsss-cli
+    cargo build --locked --release --target $triple -p decdsss-gui -p decdsss-cli
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
     New-Item -ItemType Directory -Force $Out | Out-Null
     foreach ($name in "decdsss-gui", "decdsss") {
