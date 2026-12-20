@@ -1,0 +1,51 @@
+# Only for the downstream fork. No push, issue or PR permissions.
+name: Fork checks
+
+on:
+  push:
+    branches: [codex/fork]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    if: github.event_name == 'push' && github.repository == 'selsamman/DecDSSS'
+    uses: ./.github/workflows/ci.yml
+
+  upstream:
+    if: github.repository == 'selsamman/DecDSSS'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -B scripts/test_release.py
+      - name: Check upstream commits, conflicts and latest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --no-tags https://github.com/CasualArclamp/DecDSSS.git refs/heads/main
+          upstream=$(git rev-parse FETCH_HEAD)
+          release=$(gh api repos/CasualArclamp/DecDSSS/releases/latest --jq .tag_name)
+          echo "Upstream main $upstream, latest stable $release" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          if [[ "$release" != "$(cat .github/upstream-release)" ]]; then
+            echo "::warning::New upstream release. Review its notes and update the release marker."
+            status=1
+          fi
+          if ! git merge-base --is-ancestor "$upstream" HEAD; then
+            git log --oneline "HEAD..$upstream"
+            if git merge-tree --write-tree HEAD "$upstream"; then
+              echo "::warning::Upstream has new commits. Prepare a fork synchronization PR."
+            else
+              echo "::error::Automatic merge failed. Inspect conflicts before preparing a PR."
+            fi
+            status=1
+          fi
+          exit "$status"
