@@ -28,13 +28,15 @@ See [Linux setup](LINUX.md) to enable PipeWire.
 ## Local checks
 
 Use Rust 1.95.0, a native C compiler and Python 3.9 or later. CI pins Rust and
-uses Cargo.lock. Update the toolchain and the two Linux image digests together.
+uses Cargo.lock. Formatting and Clippy use a separate newer toolchain.
+Update the build compiler and both Linux image digests together.
 On macOS install Xcode command line tools and export
 `MACOSX_DEPLOYMENT_TARGET=15.0` on arm64 or `12.0` on Intel before building.
 
 ```sh
-cargo fmt --all --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
+rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
+cargo +1.100.1 fmt --all --check
+cargo +1.100.1 clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked --workspace --all-targets
 cargo test --locked --workspace
 cargo build --locked --release -p decdsss-cli -p decdsss-gui
