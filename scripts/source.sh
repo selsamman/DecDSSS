@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Package exactly the tagged tree plus the sources and notices of locked crates.
 set -euo pipefail
+# Keep macOS extended attributes out of local rehearsal archives.
+export COPYFILE_DISABLE=1
 name=$1
+[[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || exit 2
 dest=$PWD/target/dist
 mkdir -p "$dest"
 work=$(mktemp -d)
