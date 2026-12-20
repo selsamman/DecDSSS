@@ -1,14 +1,14 @@
 <!-- made by CasualArclamp -->
 # DecDSSS on Linux: installation
 
-There are no prebuilt Linux binaries at this time. Build DecDSSS from source.
+For prebuilt ALSA-only programs, see [CI artifacts](BUILDS.md).
 The build needs a Rust toolchain, some development packages and two commands.
 This page has the full installation. The [README](../README.md) tells you what
 the program does.
 
-**What CI checks.** CI builds and tests the workspace on Ubuntu (the latest
-runner image). It does this with PipeWire and also as the ALSA-only build below.
-CI also runs `decdsss modes`.
+**What CI checks.** CI builds and tests the workspace with PipeWire on Debian 12
+(x86_64 and arm64). It checks and builds the ALSA-only configuration below,
+runs `decdsss modes` and verifies file transfers through a simulated channel.
 
 **What nobody checked.** On a real Linux machine, nobody opened a sound-card
 stream, ran the window or keyed a rig. Thus you can find problems. Tell us what

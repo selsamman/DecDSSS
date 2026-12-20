@@ -107,7 +107,9 @@ cargo run --release -p decdsss-gui -- --write-demo demo.wav
 powershell -ExecutionPolicy Bypass -File scripts\build-portable.ps1
 ```
 
-**Linux.** Build from source. [docs/LINUX.md](docs/LINUX.md) has the packages, the build and install commands, and the sound setup. DecDSSS uses PipeWire when its daemon runs, and ALSA when it does not. `--no-default-features` builds ALSA alone.
+For **Windows, macOS and Linux** binaries from Actions and offline tests, see [Portable builds and qualification](docs/BUILDS.md).
+
+**Linux.** Build from source for PipeWire. [docs/LINUX.md](docs/LINUX.md) has the packages, the build and install commands, and the sound setup. DecDSSS uses PipeWire when its daemon runs, and ALSA when it does not. `--no-default-features` builds ALSA alone.
 
 **Windows.** Each [release](https://github.com/CasualArclamp/DecDSSS/releases) has two portable 64-bit executables:
 

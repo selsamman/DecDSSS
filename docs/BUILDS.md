@@ -1,0 +1,78 @@
+# Portable builds and qualification
+
+Run **CI** from Actions, open a pull request, or push to main. It has read access
+and cannot publish releases. Download the matching `dist-*` artifact within
+seven days. Unpack the inner tarball (ZIP on Windows) to keep execute permissions.
+Each contains the two independent programs, licences and a build record.
+Treat pull-request binaries as untrusted code.
+
+| System | Native runner | Distribution build |
+| --- | --- | --- |
+| Windows 10/11 x64 | windows-2025 | MSVC, static CRT, versioned EXEs |
+| macOS 15+ Apple Silicon | macos-15 | arm64, deployment target 15.0 |
+| macOS 12+ Intel | macos-15-intel | x86_64, deployment target 12.0 |
+| Debian/Ubuntu x86_64 | ubuntu-24.04 | Debian 12 container |
+| Debian/Raspberry Pi OS arm64 | ubuntu-24.04-arm | Debian 12 container |
+
+These are deployment targets. The hosted jobs do not exercise older OS versions,
+a physical radio, a window server or audio hardware. The GUI smoke test runs
+`--version`. The binaries are not signed for distribution or notarized.
+
+Both Linux jobs build and test with PipeWire and ALSA, then build the distribution
+with ALSA alone. This allows a machine without PipeWire to start the CLI.
+Use 64-bit Bookworm or Trixie, Ubuntu 24.04 or a compatible system with glibc
+and libasound.so.2 (libasound2 or libasound2t64). The GUI also needs a desktop
+and OpenGL. Check `ldd` on the target. No 32-bit Pi or musl build is implied.
+See [Linux setup](LINUX.md) to enable PipeWire.
+
+## Local checks
+
+Use Rust 1.95.0, a native C compiler and Python 3.9 or later. CI pins Rust and
+uses Cargo.lock. Update the toolchain and the two Linux image digests together.
+On macOS install Xcode command line tools and export
+`MACOSX_DEPLOYMENT_TARGET=15.0` on arm64 or `12.0` on Intel before building.
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo build --locked --workspace --all-targets
+cargo test --locked --workspace
+cargo build --locked --release -p decdsss-cli -p decdsss-gui
+python3 scripts/qualify.py target/release/decdsss --export target/signal.wav
+```
+
+Append `--no-default-features` to the release command on Linux. On Windows use
+`powershell -ExecutionPolicy Bypass -File scripts/build-portable.ps1` instead
+of the release command and pass the versioned CLI from `exe` to Python.
+For an archive, run `python3 scripts/package.py macos-arm64 "$(git rev-parse HEAD)" OWNER/DecDSSS`
+with the appropriate platform from the CI matrix and repository. Use a clean
+checkout. This runs the checks on the actual distribution files.
+
+Each builder transmits a binary file with a fixed session, applies a seeded
+channel and checks the received bytes in a fresh directory. Cases cover DS2
+3/4 at 3 kHz, DS8 1/2 with fading and clock error at 2.4 kHz and CSK64 1/2 at
+4 kHz. A Linux x86_64 receiver repeats the 3 kHz test with all five recordings.
+Use `--receive other-builder.wav` in place of `--export target/signal.wav` to
+do this locally. The payload must agree even if floating-point samples differ.
+
+## Optional private reception check
+
+For each platform run the unpacked CLI locally with the operator's original
+16 kHz stereo IQ excerpts. Keep them outside the checkout and Actions.
+No capture, received HTML or statistics file is distributed.
+
+```sh
+python3 scripts/check-rrr33.py /path/to/decdsss /path/to/samples --extended
+```
+
+Without `--extended` only `win_dsss_iq.wav` is needed. This is the RNEI RRR-33
+transmission on WRMI 5850 kHz, 20 December 2026. Use **3 kHz**.
+Success requires exactly 18,297 bytes in RNEI-RRR33.html and SHA-256
+`a92b1a2e525859d0793174a23567a70e42f945c1ce9c51227a8b0d1f038e1594`.
+A successful receiver exit alone is insufficient.
+
+The extended run also needs `air_dsss_iq.wav`. It checks an incomplete
+reception, both input orders, two individually incomplete mono copies that
+succeed together and recovery of all 56 systematic frames from parity alone.
+Only the frame map is checked in the parity sidecar. Timestamps and signal
+levels may vary. All receiver output is temporary.
