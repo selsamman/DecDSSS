@@ -1,9 +1,11 @@
 # Maintaining selsamman/DecDSSS
 
-Keep this file, `.github/upstream-release` and `.github/workflows/fork.yml`
-downstream. Offer the changes through `codex/qualification` first. The
-additional commits through `codex/releases` are optional and can follow once
-the first changes are accepted. There are no modem or application changes.
+Keep the [fork overview](../.github/README.md), this file,
+`.github/upstream-release` and `.github/workflows/fork.yml` downstream.
+GitHub displays the fork overview first. The [root README](../README.md)
+retains the original modem guide. Offer `codex/qualification` first, then
+the optional release automation in `codex/releases` and the Lambda target
+in `codex/lambda`. There are no modem or application changes.
 
 ## First hosted run
 
