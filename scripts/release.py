@@ -6,8 +6,10 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
+import time
 import tomllib
 
 TARGETS = ("windows-x86_64", "macos-arm64", "macos-x86_64",
@@ -81,10 +83,43 @@ def upload(endpoint, path):
                 "Content-Length": str(path.stat().st_size),
             })
         response = conn.getresponse()
+        if response.status in (408, 500, 502, 503, 504):
+            raise ConnectionError(f"Upload failed: {path.name}, HTTP {response.status}")
         if response.status != 201:
             raise RuntimeError(f"Upload failed: {path.name}, HTTP {response.status}")
     finally:
         conn.close()
+
+
+def already_uploaded(endpoint, name, digest):
+    # A lost response can mean GitHub already has the complete file.
+    # Never delete or overwrite a conflicting asset on a release.
+    draft = api(endpoint)
+    if not draft["draft"]:
+        raise ValueError("Release is no longer a draft")
+    for asset in draft["assets"]:
+        if asset["name"] == name:
+            if asset["state"] == "uploaded" and asset.get("digest") == "sha256:" + digest:
+                return True
+            raise ValueError(f"Conflicting or incomplete draft asset: {name}")
+    return False
+
+
+def upload_with_retries(endpoint, path, digest):
+    delays = (0, 15, 30, 60)
+    for attempt, delay in enumerate(delays):
+        if delay:
+            time.sleep(delay)
+        try:
+            if attempt and already_uploaded(endpoint, path.name, digest):
+                return
+            upload(endpoint, path)
+            return
+        except (socket.gaierror, TimeoutError, ConnectionError, http.client.IncompleteRead,
+                subprocess.CalledProcessError) as error:
+            if attempt == len(delays) - 1:
+                raise
+            print(f"Retrying {path.name} in {delays[attempt + 1]}s after {error}", flush=True)
 
 
 def publish(directory, tag, version, sha):
@@ -102,8 +137,8 @@ def publish(directory, tag, version, sha):
                 name=title, body=notes, draft=True, prerelease=nightly,
                 generate_release_notes=not nightly)
     endpoint = f"releases/{draft['id']}"
-    for name in hashes:
-        upload(endpoint, directory / name)
+    for name, digest in hashes.items():
+        upload_with_retries(endpoint, directory / name, digest)
     remote = api(endpoint)
     assets = remote["assets"]
     if (not remote["draft"] or remote["tag_name"] != tag or

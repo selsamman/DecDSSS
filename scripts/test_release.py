@@ -2,9 +2,10 @@
 import hashlib
 import os
 from pathlib import Path
+import socket
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import release
 
@@ -78,6 +79,45 @@ class Releases(unittest.TestCase):
 
     def test_moved_tag(self):
         self.stage("v1.2.3", moved=True)
+
+
+@patch("release.api", return_value={"draft": True, "assets": []})
+@patch("release.upload")
+@patch("release.time.sleep")
+class Transfers(unittest.TestCase):
+    def test_dns_then_success(self, sleep, upload, api):
+        upload.side_effect = [socket.gaierror("ENOTFOUND"), None]
+        release.upload_with_retries("draft", Path("cli"), "abc")
+        sleep.assert_called_once_with(15)
+        self.assertEqual(upload.call_count, 2)
+
+    def test_lost_response(self, sleep, upload, api):
+        upload.side_effect = TimeoutError()
+        api.return_value = dict(draft=True, assets=[
+            dict(name="cli", state="uploaded", digest="sha256:abc")])
+        release.upload_with_retries("draft", Path("cli"), "abc")
+        upload.assert_called_once()
+
+    def test_conflicting_asset(self, sleep, upload, api):
+        upload.side_effect = ConnectionError()
+        api.return_value = dict(draft=True, assets=[
+            dict(name="cli", state="uploaded", digest="sha256:bad")])
+        with self.assertRaises(ValueError):
+            release.upload_with_retries("draft", Path("cli"), "abc")
+        upload.assert_called_once()
+
+    def test_exhaustion(self, sleep, upload, api):
+        upload.side_effect = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            release.upload_with_retries("draft", Path("cli"), "abc")
+        self.assertEqual(upload.call_count, 4)
+        self.assertEqual(sleep.call_args_list, [call(15), call(30), call(60)])
+
+    def test_permanent_failure(self, sleep, upload, api):
+        upload.side_effect = RuntimeError("HTTP 403")
+        with self.assertRaises(RuntimeError):
+            release.upload_with_retries("draft", Path("cli"), "abc")
+        sleep.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -40,6 +40,12 @@ states and SHA-256 digests before publishing. Official releases use GitHub's
 generated notes too. Verify downloads together with `sha256sum -c SHA256SUMS`
 or `shasum -a 256 -c SHA256SUMS`. These checksums are not signatures.
 
+Artifact transfers and transient draft asset upload failures use the same
+15, 30 and 60 second retry delays. After a lost upload response the publisher
+checks the draft first. It accepts a matching SHA-256, retries a missing asset
+and stops for a conflicting or incomplete asset. Draft creation, tag creation
+and publication are never automatically repeated within the job.
+
 A failed upload or verification can leave a draft and, for nightlies, an
 unpublished tag. Inspect these in GitHub before retrying. Discard only the
 failed draft and its unused nightly tag if necessary. Never replace a
