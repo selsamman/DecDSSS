@@ -3,7 +3,8 @@
 Run **CI** from Actions, open a pull request, or push to main. It has read access
 and cannot publish releases. Download the matching `dist-*` artifact within
 seven days. Unpack the inner tarball (ZIP on Windows) to keep execute permissions.
-Each contains the two independent programs, licences and a build record.
+Desktop archives contain both programs, licences and a build record. The
+[Lambda archive](#aws-lambda-python-313) contains only the CLI and its runtime files.
 Treat pull-request binaries as untrusted code.
 
 For integration testing, use a trusted build at a known commit. A release
@@ -25,17 +26,69 @@ directory. A fourth failure fails the job and blocks dependent jobs.
 | macOS 12+ Intel | macos-15-intel | x86_64, deployment target 12.0 |
 | Debian/Ubuntu x86_64 | ubuntu-24.04 | Debian 12 container |
 | Debian/Raspberry Pi OS arm64 | ubuntu-24.04-arm | Debian 12 container |
+| AWS Lambda Python 3.13 x86_64 | ubuntu-24.04 | Amazon Linux 2023 qualification, glibc 2.34 |
 
 These are deployment targets. The hosted jobs do not exercise older OS versions,
 a physical radio, a window server or audio hardware. The GUI smoke test runs
 `--version`. The binaries are not signed for distribution or notarized.
 
-Both Linux jobs build and test with PipeWire and ALSA, then build the distribution
+Both desktop Linux jobs build and test with PipeWire and ALSA, then build the distribution
 with ALSA alone. This allows a machine without PipeWire to start the CLI.
 Use 64-bit Bookworm or Trixie, Ubuntu 24.04 or a compatible system with glibc
 and libasound.so.2 (libasound2 or libasound2t64). The GUI also needs a desktop
 and OpenGL. Check `ldd` on the target. No 32-bit Pi or musl build is implied.
 See [Linux setup](LINUX.md) to enable PipeWire.
+
+## AWS Lambda Python 3.13
+
+Use the **dist-linux-x86_64-lambda** artifact for file-based encoding and
+decoding. The general-purpose Bookworm executable can require GLIBC_2.35
+for `hypot` and `hypotf`. Amazon Linux 2023 supplies glibc 2.34.
+
+From a clean checkout with Docker running, build the committed revision.
+On an ARM Mac Docker must support linux/amd64 emulation.
+
+```sh
+bash scripts/build-lambda.sh
+cd target/lambda
+shasum -a 256 -c DecDSSS-v*-linux-x86_64-lambda.tar.gz.sha256
+```
+
+To recheck an existing archive, check out its source revision and run
+`bash scripts/build-lambda.sh --check /path/to/DecDSSS-v0.0.16-linux-x86_64-lambda.tar.gz`.
+The builder and the [official AWS runtime](https://docs.aws.amazon.com/lambda/latest/dg/python-image.html)
+are pinned by digest in the script. Update these pins deliberately.
+
+The Rust 1.95.0 Bookworm builder uses the locked CLI dependencies with
+PipeWire disabled. It extracts SHA-256-verified Bullseye libasound2 and
+development files (1.2.4-1.1) and links against just the libm from libc6
+2.31-13+deb11u11. Both shipped ELF files must pass the glibc symbol check.
+The loader, libc and libm come from the runtime. No GUI is built.
+
+The second container extracts the finished tarball as an unprivileged user
+with a read-only root, writable temporary space, no network and no sound card.
+It checks licences, hashes, executable mode, dynamic linking, version and modes.
+Three Python subprocess tests cover DS2 3/4 and DS4 2/3 across 3k, 2k4 and 4k,
+including repeat transmission. Each requires a complete 48 kHz mono PCM16
+WAV and byte-identical recovered data. No packages are installed at runtime.
+
+For deployment, verify the [release checksum](RELEASES.md), extract the tarball
+with permissions intact, and keep `decdsss` and `libasound.so.2` together.
+Preserve mode 0755 on the executable when creating the deployment ZIP. Pass
+an absolute executable path and a private writable working directory. Limit
+the loader path to the child process. For example, with `directory` and
+`work` as absolute Python paths, the following checks the installation.
+
+```python
+import subprocess
+
+subprocess.run([directory / "decdsss", "--version"], cwd=work,
+               env={"LD_LIBRARY_PATH": str(directory)}, check=True, timeout=5)
+```
+
+File operations never need a sound card. The existing CLI links the ALSA
+backend at startup, so the shared library is required even for WAV files.
+Retain the notices and corresponding source when redistributing.
 
 ## Local checks
 
