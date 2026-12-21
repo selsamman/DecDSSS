@@ -6,6 +6,18 @@ seven days. Unpack the inner tarball (ZIP on Windows) to keep execute permission
 Each contains the two independent programs, licences and a build record.
 Treat pull-request binaries as untrusted code.
 
+For integration testing, use a trusted build at a known commit. A release
+tag is optional. Extract the CLI (`decdsss` or `decdsss-v<version>.exe`) and
+run it with `--version` and `modes` on the target machine. The CLI works
+independently of the GUI. Check the actual output file when testing reception
+because a clean exit is possible with no recovered payload. Keep the licences,
+build record and matching source with any distribution.
+
+Artifact transfers retry on the same runner after 15, 30 and 60 seconds.
+The build and radio tests run once. An upload retry can replace a partial
+artifact with the same unique name. Each download attempt uses a fresh
+directory. A fourth failure fails the job and blocks dependent jobs.
+
 | System | Native runner | Distribution build |
 | --- | --- | --- |
 | Windows 10/11 x64 | windows-2025 | MSVC, static CRT, versioned EXEs |
