@@ -103,6 +103,25 @@ jobs:
           path: target/${{ matrix.target }}.wav
           retention-days: 2
 
+  lambda:
+    name: Build and qualify (linux-x86_64-lambda)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build CLI and test the archive offline in Lambda Python 3.13
+        run: |
+          bash scripts/build-lambda.sh
+          cat target/lambda/*.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/upload
+        with:
+          name: dist-linux-x86_64-lambda
+          path: target/lambda/*.tar.gz
+          retention-days: 7
+          compression-level: 0
+
   interop:
     needs: test
     runs-on: ubuntu-24.04
