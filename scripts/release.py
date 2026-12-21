@@ -55,6 +55,7 @@ def checksums(directory, version, sha):
     expected = {f"DecDSSS-v{version}-{target}-{sha[:12]}." +
                 ("zip" if target.startswith("windows") else "tar.gz")
                 for target in TARGETS}
+    expected.add(f"DecDSSS-v{version}-linux-x86_64-lambda.tar.gz")
     files = sorted(directory.iterdir())
     if {p.name for p in files} != expected:
         raise ValueError(f"Missing or unexpected assets: {expected ^ {p.name for p in files}}")
@@ -130,9 +131,11 @@ def publish(directory, tag, version, sha):
     title = f"DecDSSS nightly {date} ({sha[:12]})" if nightly else f"DecDSSS {tag}"
     notes = (f"Built {date} UTC from [{sha}](https://github.com/{repo}/tree/{sha}).\n\n"
              "Windows x64, macOS arm64 and Intel, Linux arm64 and x86_64 (ALSA). "
-             "Each archive contains the CLI and GUI. Verify against SHA256SUMS.\n\n"
+             "Desktop archives contain the CLI and GUI. The separate linux-x86_64-lambda "
+             "archive contains the CLI and libasound.so.2 for Amazon Linux 2023. "
+             "Verify against SHA256SUMS.\n\n"
              "DecDSSS by CasualArclamp, GPL-3.0-or-later. The source archive includes "
-             "the build scripts, Codec2 and locked Rust dependencies with their licences.")
+             "the build scripts, Codec2, ALSA sources and locked Rust dependencies with their licences.")
     draft = api("releases", "POST", tag_name=tag, target_commitish=sha,
                 name=title, body=notes, draft=True, prerelease=nightly,
                 generate_release_notes=not nightly)
