@@ -15,5 +15,7 @@ git archive --prefix="$name/" HEAD | tar -xf - -C "$work"
   mkdir -p .cargo
   cargo vendor --locked vendor >.cargo/config.toml
   cargo metadata --offline --locked --format-version 1 >/dev/null
+  mkdir alsa-source
+  (cd alsa-source && bash ../scripts/lambda/debian.sh source)
 )
 tar -czf "$dest/$name.tar.gz" -C "$work" "$name"

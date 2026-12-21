@@ -33,6 +33,15 @@ class Releases(unittest.TestCase):
         for target in release.TARGETS:
             ext = "zip" if target.startswith("windows") else "tar.gz"
             (self.directory / f"DecDSSS-v1.2.3-{target}-abc.{ext}").write_bytes(b"fixture")
+        self.lambda_archive = self.directory / "DecDSSS-v1.2.3-linux-x86_64-lambda.tar.gz"
+        self.lambda_archive.write_bytes(b"lambda")
+
+    @patch("release.api")
+    def test_missing_lambda(self, api):
+        self.lambda_archive.unlink()
+        with self.assertRaises(ValueError):
+            release.publish(self.directory, "v1.2.3", "1.2.3", "abc")
+        api.assert_not_called()
 
     @patch("release.api")
     def test_missing_platform(self, api):
@@ -65,7 +74,7 @@ class Releases(unittest.TestCase):
                 self.assertNotIn("PATCH", calls)
             else:
                 release.publish(self.directory, tag, "1.2.3", "abc")
-                self.assertEqual(len(assets), 7)
+                self.assertEqual(len(assets), 8)
                 self.assertEqual(calls[-1], "PATCH")
 
     def test_release(self):

@@ -29,16 +29,26 @@ use **CI → Run workflow**. No tag is needed.
 Both paths call the same read-only CI, including interoperation. A separate
 read-only job exports the exact Git tree, vendors Cargo.lock dependencies
 and checks offline metadata. The archive includes the vendored Codec2 C source,
-notices and rebuild scripts. Extract it and follow [the build instructions](BUILDS.md)
+notices and rebuild scripts. It also includes the matching Debian ALSA source
+package under `alsa-source/` (the .dsc, upstream tarball and Debian changes).
+Extract it and follow [the build instructions](BUILDS.md)
 with Cargo's `--offline` option after installing the compiler and system headers.
 GitHub's automatic source ZIP alone does not include the vendored Rust crates.
 
-Only the final job has contents write access. It checks for exactly five
-platform archives and one source archive at the expected version and commit,
+Only the final job has contents write access. It checks for five desktop
+archives, the qualified Lambda CLI archive and one source archive,
 generates SHA256SUMS, creates a draft and verifies the uploaded asset names,
 states and SHA-256 digests before publishing. Official releases use GitHub's
 generated notes too. Verify downloads together with `sha256sum -c SHA256SUMS`
 or `shasum -a 256 -c SHA256SUMS`. These checksums are not signatures.
+
+For Lambda deployments, pin an explicit release tag and archive SHA-256.
+The download convention is
+`https://github.com/OWNER/DecDSSS/releases/download/v<VERSION>/DecDSSS-v<VERSION>-linux-x86_64-lambda.tar.gz`.
+Use the same release's `SHA256SUMS` to obtain the archive digest after
+reviewing the release. The inner manifest covers the two runtime files.
+The Lambda filename omits the commit for stable version-based downloads.
+The qualification job verifies the full commit in BUILD.txt before upload.
 
 Artifact transfers and transient draft asset upload failures use the same
 15, 30 and 60 second retry delays. After a lost upload response the publisher
