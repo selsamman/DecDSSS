@@ -91,18 +91,16 @@ jobs:
 
       - name: Smoke-test, transmit, simulate, receive and package
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/package.py ${{ matrix.target }} ${{ github.sha }} ${{ github.repository }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ./.github/actions/upload
         with:
           name: dist-${{ matrix.target }}
           path: target/dist/*
-          if-no-files-found: error
           retention-days: 7
           compression-level: 0
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ./.github/actions/upload
         with:
           name: signal-${{ matrix.target }}
           path: target/${{ matrix.target }}.wav
-          if-no-files-found: error
           retention-days: 2
 
   interop:
@@ -113,14 +111,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ./.github/actions/download
         with:
           name: dist-linux-x86_64
           path: receiver
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ./.github/actions/download
         with:
           pattern: signal-*
-          merge-multiple: true
           path: signals
       - name: Decode every builder's signal with the packaged Linux CLI
         run: |
