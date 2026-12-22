@@ -10,12 +10,21 @@ from unittest.mock import call, patch
 import release
 
 
-@patch.dict(os.environ, GITHUB_REPOSITORY="example/DecDSSS", GITHUB_RUN_ID="101")
+@patch.dict(os.environ, GITHUB_REPOSITORY="example/DecDSSS", GITHUB_RUN_ID="101",
+            GITHUB_EVENT_NAME="push", GITHUB_REF="refs/tags/v1.2.3")
 class Releases(unittest.TestCase):
     def test_tag(self):
         self.assertEqual(release.plan("push", "refs/tags/v1.2.3", "1.2.3", "abc"), "v1.2.3")
         with self.assertRaises(ValueError):
             release.plan("push", "refs/tags/v1.2.4", "1.2.3", "abc")
+
+    def test_packaging_revision(self):
+        tag = "v1.2.3-fork.1"
+        self.assertEqual(release.plan("push", "refs/tags/" + tag, "1.2.3", "abc"), tag)
+        for ref in ("tags/v1.2.3-fork.0", "tags/v1.2.3-fork.1-extra", "tags/v1.2.4-fork.1",
+                    "heads/v1.2.3", "tags/v1.2.3-rc.1"):
+            with self.subTest(ref=ref), self.assertRaises(ValueError):
+                release.plan("push", "refs/" + ref, "1.2.3", "abc")
 
     @patch("release.api")
     def test_nightly(self, api):
@@ -29,7 +38,10 @@ class Releases(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        self.directory = Path(work.name)
+        self.directory = Path(work.name) / "assets"
+        self.directory.mkdir()
+        self.summary = Path(work.name) / "summary"
+        os.environ["GITHUB_STEP_SUMMARY"] = str(self.summary)
         for target in release.TARGETS:
             ext = "zip" if target.startswith("windows") else "tar.gz"
             (self.directory / f"DecDSSS-v1.2.3-{target}-abc.{ext}").write_bytes(b"fixture")
@@ -40,48 +52,101 @@ class Releases(unittest.TestCase):
     def test_missing_lambda(self, api):
         self.lambda_archive.unlink()
         with self.assertRaises(ValueError):
-            release.publish(self.directory, "v1.2.3", "1.2.3", "abc")
+            release.prepare_draft(self.directory, "v1.2.3", "1.2.3", "abc")
         api.assert_not_called()
 
     @patch("release.api")
     def test_missing_platform(self, api):
         next(self.directory.glob("*.zip")).unlink()
         with self.assertRaises(ValueError):
-            release.publish(self.directory, "v1.2.3", "1.2.3", "abc")
+            release.prepare_draft(self.directory, "v1.2.3", "1.2.3", "abc")
         api.assert_not_called()
 
+    @patch("release.api")
+    def test_missing_source(self, api):
+        next(self.directory.glob("*-source-*")).unlink()
+        with self.assertRaises(ValueError):
+            release.prepare_draft(self.directory, "v1.2.3", "1.2.3", "abc")
+        api.assert_not_called()
+
+    @patch("release.api")
+    def test_wrong_event_or_tag(self, api):
+        with self.assertRaises(ValueError):
+            release.prepare_draft(self.directory, "v1.2.3-fork.1", "1.2.3", "abc")
+        with self.assertRaises(ValueError):
+            release.publish_nightly(self.directory, "nightly-20260101-abc-101", "1.2.3", "abc")
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="schedule"):
+            with self.assertRaises(ValueError):
+                release.publish_nightly(self.directory, "v1.2.3", "1.2.3", "abc")
+            with self.assertRaises(ValueError):
+                release.prepare_draft(self.directory, "v1.2.3", "1.2.3", "abc")
+        api.assert_not_called()
+
+    @patch("release.api")
+    def test_existing_draft_or_release(self, api):
+        api.side_effect = [{"sha": "abc"}, [{"tag_name": "other"}] * 100,
+                           [{"tag_name": "v1.2.3"}]]
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            release.prepare_draft(self.directory, "v1.2.3", "1.2.3", "abc")
+        self.assertEqual(api.call_count, 3)
+
     def stage(self, tag, corrupt=False, moved=False):
+        nightly = tag.startswith("nightly-")
         assets = []
-        calls = []
+        writes = []
+        url = "https://github.com/example/DecDSSS/releases/42"
 
         def api(endpoint, method="GET", **data):
-            calls.append(method)
+            if method != "GET":
+                writes.append((endpoint, method, data))
+            if endpoint.startswith("releases?"):
+                return []
             if endpoint == "releases":
+                self.assertTrue(data["draft"])
+                self.assertEqual(data["prerelease"], nightly)
+                self.assertEqual(data["tag_name"], tag)
+                self.assertEqual(data["target_commitish"], "abc")
                 return {"id": 42}
-            if endpoint.startswith("commits/"):
-                return {"sha": "def" if moved else "abc"}
-            return dict(draft=True, tag_name=tag, assets=assets)
+            if endpoint == "commits/refs/tags/" + tag:
+                return {"sha": "def" if moved and assets else "abc"}
+            return dict(id=42, html_url=url, draft=True, tag_name=tag, assets=assets)
 
         def upload(endpoint, path):
+            self.assertEqual(endpoint, "releases/42")
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             assets.append(dict(name=path.name, state="uploaded",
                                digest="bad" if corrupt else "sha256:" + digest))
 
-        with patch("release.api", api), patch("release.upload", upload):
+        action = release.publish_nightly if nightly else release.prepare_draft
+        event = "schedule" if nightly else "push"
+        with patch("release.api", api), patch("release.upload", upload), patch.dict(
+                os.environ, GITHUB_REF="refs/tags/" + tag, GITHUB_EVENT_NAME=event):
             if corrupt or moved:
                 with self.assertRaises(ValueError):
-                    release.publish(self.directory, tag, "1.2.3", "abc")
-                self.assertNotIn("PATCH", calls)
+                    action(self.directory, tag, "1.2.3", "abc")
+                self.assertFalse(self.summary.exists())
             else:
-                release.publish(self.directory, tag, "1.2.3", "abc")
+                with patch("builtins.print"):
+                    action(self.directory, tag, "1.2.3", "abc")
                 self.assertEqual(len(assets), 8)
-                self.assertEqual(calls[-1], "PATCH")
+                if nightly:
+                    self.assertEqual(writes[1:], [
+                        ("git/refs", "POST", {"ref": "refs/tags/" + tag, "sha": "abc"}),
+                        ("releases/42", "PATCH", {"draft": False})])
+                    return
+                summary = self.summary.read_text()
+                self.assertIn(url, summary)
+                self.assertIn(hashlib.sha256(b"lambda").hexdigest(), summary)
+            self.assertEqual([(e, m) for e, m, _ in writes], [("releases", "POST")])
 
-    def test_release(self):
+    def test_release_stays_draft(self):
         self.stage("v1.2.3")
 
+    def test_fork_stays_draft(self):
+        self.stage("v1.2.3-fork.1")
+
     def test_prerelease(self):
-        self.stage("nightly-1")
+        self.stage("nightly-20260101-abc-101")
 
     def test_bad_digest(self):
         self.stage("v1.2.3", corrupt=True)
