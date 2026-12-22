@@ -1,36 +1,52 @@
-name: Release drafts and optional nightlies
+name: Prepare Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version matching Cargo.toml, optionally suffixed with -fork.N'
+        required: true
+        type: string
   schedule:
     - cron: '37 4 * * *'
-  push:
-    tags: ['v*']
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
   plan:
     if: >-
-      (github.event_name == 'schedule' && vars.ENABLE_NIGHTLIES == 'true') ||
-      (github.event_name == 'push' && github.event.created && !github.event.deleted &&
-       vars.ENABLE_TAG_RELEASES != 'false')
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && vars.ENABLE_NIGHTLIES == 'true')
     runs-on: ubuntu-24.04
+    # GitHub only lists unpublished drafts for callers with push access.
+    # The planner makes GET requests only. Build jobs remain read-only.
+    permissions:
+      contents: write
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       source: ${{ steps.plan.outputs.source }}
     steps:
+      - name: Require the reviewed default branch
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        run: |
+          echo "::error::Select the default branch in Run workflow."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 scripts/test_release.py
       - id: plan
+        name: Check the version, releases, drafts and tags before building
         run: python3 scripts/release.py plan
         env:
+          REQUESTED_VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
 
   qualify:
@@ -75,9 +91,10 @@ jobs:
           pattern: dist-*
           path: release-assets
       - name: Verify the draft and leave it for manual publication
-        if: github.event_name == 'push'
+        if: github.event_name == 'workflow_dispatch'
         run: python3 scripts/release.py draft
         env:
+          REQUESTED_VERSION: ${{ inputs.version }}
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
       - name: Verify and publish the optional nightly prerelease

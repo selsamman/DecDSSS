@@ -11,20 +11,47 @@ import release
 
 
 @patch.dict(os.environ, GITHUB_REPOSITORY="example/DecDSSS", GITHUB_RUN_ID="101",
-            GITHUB_EVENT_NAME="push", GITHUB_REF="refs/tags/v1.2.3")
+            GITHUB_EVENT_NAME="workflow_dispatch", REQUESTED_VERSION="1.2.3")
 class Releases(unittest.TestCase):
-    def test_tag(self):
-        self.assertEqual(release.plan("push", "refs/tags/v1.2.3", "1.2.3", "abc"), "v1.2.3")
-        with self.assertRaises(ValueError):
-            release.plan("push", "refs/tags/v1.2.4", "1.2.3", "abc")
+    @patch("release.api", return_value=[])
+    def test_manual_version(self, api):
+        for version in ("1.2.3", "v1.2.3", " 1.2.3 "):
+            self.assertEqual(release.plan("workflow_dispatch", version, "1.2.3", "abc"), "v1.2.3")
+        self.assertEqual(api.call_args_list, [call("releases?per_page=100&page=1"),
+                                              call("git/matching-refs/tags/v1.2.3")] * 3)
 
-    def test_packaging_revision(self):
-        tag = "v1.2.3-fork.1"
-        self.assertEqual(release.plan("push", "refs/tags/" + tag, "1.2.3", "abc"), tag)
-        for ref in ("tags/v1.2.3-fork.0", "tags/v1.2.3-fork.1-extra", "tags/v1.2.4-fork.1",
-                    "heads/v1.2.3", "tags/v1.2.3-rc.1"):
-            with self.subTest(ref=ref), self.assertRaises(ValueError):
-                release.plan("push", "refs/" + ref, "1.2.3", "abc")
+    @patch("release.api")
+    def test_invalid_inputs_never_reach_api(self, api):
+        for value in ("", "v1.2.3-fork.0", "v1.2.3-fork.1-extra", "v1.2.4-fork.1",
+                      "refs/tags/v1.2.3", "v1.2.3-rc.1", "1.2.3\ntag=other", "1.2.4"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                release.plan("workflow_dispatch", value, "1.2.3", "abc")
+        for event in ("push", "pull_request", "release"):
+            with self.assertRaises(ValueError):
+                release.plan(event, "1.2.3", "1.2.3", "abc")
+        api.assert_not_called()
+
+    @patch("release.api")
+    def test_packaging_revision(self, api):
+        api.side_effect = [[{"tag_name": "v1.2.3-fork.1", "draft": False}],
+                           [{"ref": "refs/tags/v1.2.3-fork.20"}]]
+        self.assertEqual(release.plan("workflow_dispatch", "1.2.3-fork.2", "1.2.3", "abc"),
+                         "v1.2.3-fork.2")
+
+    @patch("release.api")
+    def test_preflight_detects_drafts_and_published_releases(self, api):
+        for draft in (True, False):
+            api.side_effect = [[{"tag_name": "other"}] * 100,
+                               [{"tag_name": "v1.2.3", "draft": draft}]]
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                release.plan("workflow_dispatch", "1.2.3", "1.2.3", "abc")
+        self.assertTrue(all(len(c.args) == 1 for c in api.call_args_list))
+
+    @patch("release.api")
+    def test_preflight_detects_existing_tag(self, api):
+        api.side_effect = [[], [{"ref": "refs/tags/v1.2.3"}]]
+        with self.assertRaisesRegex(ValueError, "Tag v1.2.3 already exists"):
+            release.plan("workflow_dispatch", "v1.2.3", "1.2.3", "abc")
 
     @patch("release.api")
     def test_nightly(self, api):
@@ -83,14 +110,14 @@ class Releases(unittest.TestCase):
         api.assert_not_called()
 
     @patch("release.api")
-    def test_existing_draft_or_release(self, api):
-        api.side_effect = [{"sha": "abc"}, [{"tag_name": "other"}] * 100,
-                           [{"tag_name": "v1.2.3"}]]
+    def test_release_created_during_build(self, api):
+        api.side_effect = [[], [], [{"tag_name": "v1.2.3", "draft": False}]]
+        release.plan("workflow_dispatch", "v1.2.3", "1.2.3", "abc")
         with self.assertRaisesRegex(ValueError, "already exists"):
             release.prepare_draft(self.directory, "v1.2.3", "1.2.3", "abc")
         self.assertEqual(api.call_count, 3)
 
-    def stage(self, tag, corrupt=False, moved=False):
+    def stage(self, tag, corrupt=False, moved=False, wrong_target=False):
         nightly = tag.startswith("nightly-")
         assets = []
         writes = []
@@ -101,15 +128,18 @@ class Releases(unittest.TestCase):
                 writes.append((endpoint, method, data))
             if endpoint.startswith("releases?"):
                 return []
+            if endpoint == "git/matching-refs/tags/" + tag:
+                return [{"ref": "refs/tags/" + tag}] if moved and assets else []
             if endpoint == "releases":
                 self.assertTrue(data["draft"])
                 self.assertEqual(data["prerelease"], nightly)
                 self.assertEqual(data["tag_name"], tag)
                 self.assertEqual(data["target_commitish"], "abc")
-                return {"id": 42}
+                return {"id": 42, **data}
             if endpoint == "commits/refs/tags/" + tag:
                 return {"sha": "def" if moved and assets else "abc"}
-            return dict(id=42, html_url=url, draft=True, tag_name=tag, assets=assets)
+            return dict(id=42, html_url=url, draft=True, tag_name=tag, assets=assets,
+                        target_commitish="main" if wrong_target else "abc")
 
         def upload(endpoint, path):
             self.assertEqual(endpoint, "releases/42")
@@ -118,10 +148,10 @@ class Releases(unittest.TestCase):
                                digest="bad" if corrupt else "sha256:" + digest))
 
         action = release.publish_nightly if nightly else release.prepare_draft
-        event = "schedule" if nightly else "push"
+        event = "schedule" if nightly else "workflow_dispatch"
         with patch("release.api", api), patch("release.upload", upload), patch.dict(
-                os.environ, GITHUB_REF="refs/tags/" + tag, GITHUB_EVENT_NAME=event):
-            if corrupt or moved:
+                os.environ, REQUESTED_VERSION=tag, GITHUB_EVENT_NAME=event):
+            if corrupt or moved or wrong_target:
                 with self.assertRaises(ValueError):
                     action(self.directory, tag, "1.2.3", "abc")
                 self.assertFalse(self.summary.exists())
@@ -150,6 +180,9 @@ class Releases(unittest.TestCase):
 
     def test_bad_digest(self):
         self.stage("v1.2.3", corrupt=True)
+
+    def test_draft_commit_changed(self):
+        self.stage("v1.2.3", wrong_target=True)
 
     def test_moved_tag(self):
         self.stage("v1.2.3", moved=True)
