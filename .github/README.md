@@ -45,18 +45,16 @@ and manual CI runs build and test the programs. A Linux receiver decodes
 synthetic recordings from all five desktop builds. The Lambda job tests the packaged
 CLI offline in the official Python 3.13 image.
 
-Maintainers can enable either release trigger independently. Both are off
-by default, so maintainers can keep publishing manually.
+A new version tag starts the same six builds and prepares a **draft**.
+This fork uses tags such as `v0.0.16-fork.1` for packaging revisions of the
+unchanged upstream application. Each draft includes the six platform
+archives, corresponding source and `SHA256SUMS`. Actions verifies every
+upload and provides the draft link in the run summary. A maintainer reviews
+the files and notes, then chooses **Publish release**. The Git tag itself
+is visible before publication.
 
-| Trigger | Result when enabled |
-| --- | --- |
-| Daily check at 04:37 UTC (`ENABLE_NIGHTLIES`) | A dated prerelease if the default branch has changed since the last successful nightly. Previous nightlies remain available. |
-| Push a version tag (`ENABLE_TAG_RELEASES`) | A release only if the tag matches the Cargo workspace version. For example, `v0.0.17` requires `0.0.17`. |
-
-Both paths require all six targets and qualification checks to pass. The
-publisher stages a draft with six binary archives, corresponding source and
-`SHA256SUMS`. It verifies the uploaded files against their SHA-256 digests
-before publishing. For automated deployments, pin the release tag and the
+Nightly prereleases have a separate, optional schedule. They are off by
+default. For automated deployments, pin the published release tag and the
 digest of the selected archive.
 
 See [release controls and verification](../docs/RELEASES.md) and
