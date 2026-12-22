@@ -1,4 +1,4 @@
-name: Optional releases
+name: Release drafts and optional nightlies
 
 on:
   schedule:
@@ -17,7 +17,8 @@ jobs:
   plan:
     if: >-
       (github.event_name == 'schedule' && vars.ENABLE_NIGHTLIES == 'true') ||
-      (github.event_name == 'push' && !github.event.deleted && vars.ENABLE_TAG_RELEASES == 'true')
+      (github.event_name == 'push' && github.event.created && !github.event.deleted &&
+       vars.ENABLE_TAG_RELEASES != 'false')
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
@@ -58,7 +59,7 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  publish:
+  stage:
     needs: [plan, qualify, source]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -72,9 +73,16 @@ jobs:
       - uses: ./.github/actions/download
         with:
           pattern: dist-*
-          path: assets-to-publish
-      - name: Stage draft, verify remote checksums and publish
-        run: python3 scripts/release.py publish
+          path: release-assets
+      - name: Verify the draft and leave it for manual publication
+        if: github.event_name == 'push'
+        run: python3 scripts/release.py draft
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+      - name: Verify and publish the optional nightly prerelease
+        if: github.event_name == 'schedule' && vars.ENABLE_NIGHTLIES == 'true'
+        run: python3 scripts/release.py nightly
         env:
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           GH_TOKEN: ${{ github.token }}

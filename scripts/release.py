@@ -1,4 +1,4 @@
-"""Plan releases read-only. Publish only verified drafts from a separate job."""
+"""Prepare versioned drafts for review. Only scheduled nightlies can publish."""
 from datetime import datetime, timezone
 import hashlib
 import http.client
@@ -24,19 +24,28 @@ def api(endpoint, method="GET", **fields):
     return json.loads(subprocess.check_output(cmd, input=json.dumps(fields).encode()))
 
 
+def release_pages():
+    page = 1
+    while True:
+        items = api(f"releases?per_page=100&page={page}")
+        yield items
+        if len(items) < 100:
+            return
+        page += 1
+
+
 def plan(event, ref, version, sha):
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?", version):
         raise ValueError(f"Unsupported version {version}")
     if event == "push":
-        if ref != f"refs/tags/v{version}":
+        # A packaging revision can distinguish fork builds of an unchanged CLI.
+        if not re.fullmatch(rf"refs/tags/v{re.escape(version)}(?:-fork\.[1-9][0-9]*)?", ref):
             raise ValueError(f"{ref} does not match Cargo.toml v{version}")
-        return f"v{version}"
+        return ref.removeprefix("refs/tags/")
     if event != "schedule":
         raise ValueError(event)
     # Drafts and unrelated prereleases cannot suppress a retry.
-    page = 1
-    while True:
-        items = api(f"releases?per_page=100&page={page}")
+    for items in release_pages():
         nightlies = [r for r in items if not r["draft"] and r["prerelease"]
                      and r["tag_name"].startswith("nightly-")]
         if nightlies:
@@ -44,9 +53,6 @@ def plan(event, ref, version, sha):
             if latest["target_commitish"] == sha:
                 return ""
             break
-        if len(items) < 100:
-            break
-        page += 1
     date = datetime.now(timezone.utc).strftime("%Y%m%d")
     return f"nightly-{date}-{sha[:12]}-{os.environ['GITHUB_RUN_ID']}"
 
@@ -123,14 +129,23 @@ def upload_with_retries(endpoint, path, digest):
             print(f"Retrying {path.name} in {delays[attempt + 1]}s after {error}", flush=True)
 
 
-def publish(directory, tag, version, sha):
-    nightly = tag.startswith("nightly-")
+def verify_tag(tag, sha):
+    if api(f"commits/refs/tags/{tag}")["sha"] != sha:
+        raise ValueError("Tag changed during qualification")
+
+
+def stage(directory, tag, version, sha, *, nightly=False):
     hashes = checksums(directory, version, sha)
+    if not nightly:
+        verify_tag(tag, sha)
+        if any(r["tag_name"] == tag for page in release_pages() for r in page):
+            raise ValueError(f"A release or draft already exists for {tag}. Review it before retrying.")
     repo = os.environ["GITHUB_REPOSITORY"]
     date = datetime.now(timezone.utc).date()
     title = f"DecDSSS nightly {date} ({sha[:12]})" if nightly else f"DecDSSS {tag}"
     notes = (f"Built {date} UTC from [{sha}](https://github.com/{repo}/tree/{sha}).\n\n"
-             "Windows x64, macOS arm64 and Intel, Linux arm64 and x86_64 (ALSA). "
+             "Windows x64, macOS Apple Silicon and Intel, Linux x86_64 and ARM64 "
+             "(including 64-bit Raspberry Pi OS). "
              "Desktop archives contain the CLI and GUI. The separate linux-x86_64-lambda "
              "archive contains the CLI and libasound.so.2 for Amazon Linux 2023. "
              "Verify against SHA256SUMS.\n\n"
@@ -149,12 +164,35 @@ def publish(directory, tag, version, sha):
             {a["name"]: a["digest"] for a in assets if a["state"] == "uploaded"} !=
             {name: "sha256:" + digest for name, digest in hashes.items()}):
         raise ValueError("Draft or uploaded assets changed, leaving unpublished")
-    if nightly:
-        # Keep previous tags and releases untouched. Never move a rolling tag.
-        api("git/refs", "POST", ref=f"refs/tags/{tag}", sha=sha)
-    elif tag != f"v{version}" or api(f"commits/{tag}")["sha"] != sha:
-        raise ValueError("Tag changed during qualification")
-    api(endpoint, "PATCH", draft=False)
+    if not nightly:
+        verify_tag(tag, sha)
+    return remote
+
+
+def prepare_draft(directory, tag, version, sha):
+    if os.environ["GITHUB_EVENT_NAME"] != "push" or tag != plan(
+            "push", os.environ["GITHUB_REF"], version, sha):
+        raise ValueError("Expected the pushed version tag")
+    draft = stage(directory, tag, version, sha)
+    summary = (f"### Verified draft for {tag}\n\n"
+               f"[Review the draft]({draft['html_url']}) for commit `{sha}`. "
+               "Edit the notes and choose **Publish release** when ready.\n\n"
+               "Six platform archives and corresponding source verified against "
+               "the uploaded `SHA256SUMS`.\n\n```\n"
+               + (directory / "SHA256SUMS").read_text() + "```\n")
+    print(summary)
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+            out.write(summary)
+
+
+def publish_nightly(directory, tag, version, sha):
+    if os.environ["GITHUB_EVENT_NAME"] != "schedule" or not re.fullmatch(
+            rf"nightly-[0-9]{{8}}-{sha[:12]}-{os.environ['GITHUB_RUN_ID']}", tag):
+        raise ValueError("Only a scheduled nightly can be published automatically")
+    draft = stage(directory, tag, version, sha, nightly=True)
+    api("git/refs", "POST", ref=f"refs/tags/{tag}", sha=sha)
+    api(f"releases/{draft['id']}", "PATCH", draft=False)
 
 
 if __name__ == "__main__":
@@ -167,7 +205,9 @@ if __name__ == "__main__":
             print(f"tag={tag}", file=out)
             print(f"source=DecDSSS-v{version}-source-{sha[:12]}", file=out)
         print(f"Qualifying {tag}" if tag else "Already published this commit")
-    elif sys.argv[1:] == ["publish"]:
-        publish(Path("assets-to-publish"), env["RELEASE_TAG"], version, sha)
+    elif sys.argv[1:] == ["draft"]:
+        prepare_draft(Path("release-assets"), env["RELEASE_TAG"], version, sha)
+    elif sys.argv[1:] == ["nightly"]:
+        publish_nightly(Path("release-assets"), env["RELEASE_TAG"], version, sha)
     else:
-        sys.exit("Expected plan or publish")
+        sys.exit("Expected plan, draft or nightly")
