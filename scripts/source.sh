@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package exactly the tagged tree plus the sources and notices of locked crates.
+# Package the exact checked-out commit plus the sources and notices of locked crates.
 set -euo pipefail
 # Keep macOS extended attributes out of local rehearsal archives.
 export COPYFILE_DISABLE=1

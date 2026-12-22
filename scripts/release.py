@@ -34,14 +34,37 @@ def release_pages():
         page += 1
 
 
-def plan(event, ref, version, sha):
+def requested_tag(requested, version):
+    # Fork packaging revisions leave the version in Cargo and the CLI unchanged.
+    tag = "v" + requested.strip().removeprefix("v")
+    if not re.fullmatch(rf"v{re.escape(version)}(?:-fork\.[1-9][0-9]*)?", tag):
+        raise ValueError(f"Enter {version} or {version}-fork.N to match Cargo.toml (N starts at 1)")
+    return tag
+
+
+def tag_exists(tag):
+    return any(item["ref"] == f"refs/tags/{tag}"
+               for item in api(f"git/matching-refs/tags/{tag}"))
+
+
+def check_available(tag):
+    for page in release_pages():
+        for item in page:
+            if item["tag_name"] == tag:
+                kind = "draft" if item["draft"] else "published release"
+                raise ValueError(f"A {kind} already exists for {tag}. Review it in Releases "
+                                 "or choose a new packaging revision.")
+    if tag_exists(tag):
+        raise ValueError(f"Tag {tag} already exists. Choose an unused version or packaging revision.")
+
+
+def plan(event, requested, version, sha):
     if not re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?", version):
         raise ValueError(f"Unsupported version {version}")
-    if event == "push":
-        # A packaging revision can distinguish fork builds of an unchanged CLI.
-        if not re.fullmatch(rf"refs/tags/v{re.escape(version)}(?:-fork\.[1-9][0-9]*)?", ref):
-            raise ValueError(f"{ref} does not match Cargo.toml v{version}")
-        return ref.removeprefix("refs/tags/")
+    if event == "workflow_dispatch":
+        tag = requested_tag(requested, version)
+        check_available(tag)
+        return tag
     if event != "schedule":
         raise ValueError(event)
     # Drafts and unrelated prereleases cannot suppress a retry.
@@ -129,17 +152,11 @@ def upload_with_retries(endpoint, path, digest):
             print(f"Retrying {path.name} in {delays[attempt + 1]}s after {error}", flush=True)
 
 
-def verify_tag(tag, sha):
-    if api(f"commits/refs/tags/{tag}")["sha"] != sha:
-        raise ValueError("Tag changed during qualification")
-
-
 def stage(directory, tag, version, sha, *, nightly=False):
     hashes = checksums(directory, version, sha)
     if not nightly:
-        verify_tag(tag, sha)
-        if any(r["tag_name"] == tag for page in release_pages() for r in page):
-            raise ValueError(f"A release or draft already exists for {tag}. Review it before retrying.")
+        # Another maintainer may have created a release while the builds ran.
+        check_available(tag)
     repo = os.environ["GITHUB_REPOSITORY"]
     date = datetime.now(timezone.utc).date()
     title = f"DecDSSS nightly {date} ({sha[:12]})" if nightly else f"DecDSSS {tag}"
@@ -154,25 +171,28 @@ def stage(directory, tag, version, sha, *, nightly=False):
     draft = api("releases", "POST", tag_name=tag, target_commitish=sha,
                 name=title, body=notes, draft=True, prerelease=nightly,
                 generate_release_notes=not nightly)
+    if not draft["draft"] or draft["tag_name"] != tag or draft["target_commitish"] != sha:
+        raise ValueError("Unexpected draft target, no assets uploaded")
     endpoint = f"releases/{draft['id']}"
     for name, digest in hashes.items():
         upload_with_retries(endpoint, directory / name, digest)
     remote = api(endpoint)
     assets = remote["assets"]
-    if (not remote["draft"] or remote["tag_name"] != tag or
+    if (not remote["draft"] or remote["tag_name"] != tag or remote["target_commitish"] != sha or
             len(assets) != len(hashes) or
             {a["name"]: a["digest"] for a in assets if a["state"] == "uploaded"} !=
             {name: "sha256:" + digest for name, digest in hashes.items()}):
         raise ValueError("Draft or uploaded assets changed, leaving unpublished")
-    if not nightly:
-        verify_tag(tag, sha)
+    # GitHub can defer creating the new tag until manual publication.
+    if not nightly and tag_exists(tag) and api(f"commits/refs/tags/{tag}")["sha"] != sha:
+        raise ValueError("Tag now points to a different commit. Do not publish this draft.")
     return remote
 
 
 def prepare_draft(directory, tag, version, sha):
-    if os.environ["GITHUB_EVENT_NAME"] != "push" or tag != plan(
-            "push", os.environ["GITHUB_REF"], version, sha):
-        raise ValueError("Expected the pushed version tag")
+    if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" or tag != requested_tag(
+            os.environ["REQUESTED_VERSION"], version):
+        raise ValueError("Expected the manually requested release version")
     draft = stage(directory, tag, version, sha)
     summary = (f"### Verified draft for {tag}\n\n"
                f"[Review the draft]({draft['html_url']}) for commit `{sha}`. "
@@ -200,7 +220,11 @@ if __name__ == "__main__":
     version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
     sha = env["GITHUB_SHA"]
     if sys.argv[1:] == ["plan"]:
-        tag = plan(env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], version, sha)
+        try:
+            tag = plan(env["GITHUB_EVENT_NAME"], env.get("REQUESTED_VERSION", ""), version, sha)
+        except ValueError as error:
+            print(f"::error::{error}")
+            sys.exit(1)
         with open(env["GITHUB_OUTPUT"], "a") as out:
             print(f"tag={tag}", file=out)
             print(f"source=DecDSSS-v{version}-source-{sha[:12]}", file=out)
