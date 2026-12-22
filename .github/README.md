@@ -45,13 +45,16 @@ and manual CI runs build and test the programs. A Linux receiver decodes
 synthetic recordings from all five desktop builds. The Lambda job tests the packaged
 CLI offline in the official Python 3.13 image.
 
-A new version tag starts the same six builds and prepares a **draft**.
-This fork uses tags such as `v0.0.16-fork.1` for packaging revisions of the
-unchanged upstream application. Each draft includes the six platform
-archives, corresponding source and `SHA256SUMS`. Actions verifies every
-upload and provides the draft link in the run summary. A maintainer reviews
-the files and notes, then chooses **Publish release**. The Git tag itself
-is visible before publication.
+Maintainers start a release from **Actions → Prepare Release → Run workflow**
+on `main`. Enter a new packaging version such as `0.0.16-fork.2` to prepare
+`v0.0.16-fork.2` for the unchanged DecDSSS 0.0.16 application. No separate
+tag push or release creation is needed.
+
+Actions checks the name before building. After all six targets pass, it
+prepares a **draft** with the six platform archives, corresponding source
+and `SHA256SUMS`. Wait for **stage** to finish verifying the uploads, then
+follow the draft link in the run summary. A maintainer reviews the files
+and notes and chooses **Publish release**.
 
 Nightly prereleases have a separate, optional schedule. They are off by
 default. For automated deployments, pin the published release tag and the

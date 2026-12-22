@@ -14,23 +14,22 @@ changes.
 
 Use `main` for the integrated fork. The earlier `codex/fork` branch was used
 to trial the full build before merging. It does not need to be kept current.
-Ordinary pushes to `main` and pull requests run CI. A new version tag runs a
-separate build, even if CI already passed for that commit.
+Ordinary pushes to `main` and pull requests run CI. Release preparation
+runs separately on demand, even if CI already passed for that commit.
 
-1. In IntelliJ push the reviewed branch to **selsamman/DecDSSS**. To test
-   the branch before starting a release, leave **Push tags** unchecked.
-2. On the desired commit in the Git log, choose **New Tag**. Use
-   `v0.0.16-fork.1` for the first packaging revision of DecDSSS 0.0.16.
-   For a new build of the same version, increment the last number.
-   Keep the upstream version and original attribution intact.
-3. Under **Tags**, select just that tag and choose **Push to origin**.
-   See [IntelliJ tag controls](https://www.jetbrains.com/help/idea/use-tags-to-mark-specific-commits.html).
-   Do not create a release in advance. The workflow attached to the tagged
-   commit prepares the draft. No personal token or repository variable is needed.
-4. Open **Actions → Release drafts and optional nightlies**. After **stage**
-   succeeds, follow the summary link. Check the notes, six archives, source
-   and checksums, then click **Publish release** when ready. See
-   [verification and recovery](RELEASES.md).
+1. Push the reviewed changes to **selsamman/DecDSSS** on `main` from
+   IntelliJ. Leave **Push tags** unchecked.
+2. Open [Prepare Release](https://github.com/selsamman/DecDSSS/actions/workflows/release.yml)
+   under **Actions**. Select **Run workflow** on `main`. Enter the new
+   packaging version, for example `0.0.16-fork.2`, and start the run.
+   Keep the upstream version and original attribution intact. Increment
+   the last number for each subsequent packaging revision.
+3. Leave the GitHub Releases page alone until the **stage** job succeeds.
+   The workflow checks the proposed name, qualifies all six builds and
+   prepares the draft against the exact commit. No separate tag is needed.
+4. Open the verified draft from the run summary. Check the notes, six
+   platform archives, source and checksums, then click **Publish release**
+   when ready. See [verification and recovery](RELEASES.md).
 
 ## Upstream monitoring
 
